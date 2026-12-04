@@ -9,18 +9,6 @@ os.environ["数据目录"] = str(Path(__file__).resolve().parent / "_testdata")
 from app.main import app  # noqa: E402
 
 
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("数据目录", str(tmp_path))
-    from app import seed
-    import app.db as dbmod
-
-    dbmod.数据目录 = Path(tmp_path)
-    dbmod.库路径 = Path(tmp_path) / "桥纽.db"
-    seed.初始化库()
-    return TestClient(app)
-
-
 def test_健康(client):
     r = client.get("/健康")
     assert r.status_code == 200

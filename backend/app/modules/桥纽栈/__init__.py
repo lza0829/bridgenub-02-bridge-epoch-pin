@@ -40,7 +40,13 @@ CREATE TABLE IF NOT EXISTS 桥盘台 (
   名 TEXT NOT NULL,
   所属域 TEXT NOT NULL,
   态 TEXT NOT NULL DEFAULT '开',
-  建时 TEXT NOT NULL
+  建时 TEXT NOT NULL,
+  世代 INTEGER NOT NULL DEFAULT 3,
+  世代串 TEXT NOT NULL DEFAULT '代-3',
+  见证线 TEXT NOT NULL DEFAULT '见证册',
+  冻结代 INTEGER,
+  窗口 INTEGER NOT NULL DEFAULT 0,
+  水位 INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS 挂缆单 (
   缆号 TEXT PRIMARY KEY,
@@ -48,7 +54,12 @@ CREATE TABLE IF NOT EXISTS 挂缆单 (
   桥号 TEXT NOT NULL,
   域号 TEXT NOT NULL,
   态 TEXT NOT NULL DEFAULT '挂',
-  挂时 TEXT NOT NULL
+  挂时 TEXT NOT NULL,
+  代钉 INTEGER,
+  见证号 TEXT NOT NULL DEFAULT '',
+  桥摘要 TEXT NOT NULL DEFAULT '',
+  飞行 INTEGER NOT NULL DEFAULT 0,
+  飞行窗 INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS 通断试 (
   试号 TEXT PRIMARY KEY,
@@ -69,13 +80,31 @@ CREATE TABLE IF NOT EXISTS 空桩 (
   说明 TEXT NOT NULL DEFAULT '',
   态 TEXT NOT NULL DEFAULT '空'
 );
+CREATE TABLE IF NOT EXISTS 见证册 (
+  见证号 TEXT PRIMARY KEY,
+  桥号 TEXT NOT NULL,
+  世代 INTEGER NOT NULL,
+  摘要 TEXT NOT NULL,
+  写态 TEXT NOT NULL DEFAULT '已完',
+  写时 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS 代账 (
+  号 TEXT PRIMARY KEY,
+  桥号 TEXT NOT NULL,
+  从代 INTEGER,
+  到代 INTEGER,
+  结果 TEXT NOT NULL,
+  错码 TEXT NOT NULL DEFAULT '',
+  停旧代 TEXT NOT NULL DEFAULT '',
+  记时 TEXT NOT NULL
+);
 """
     )
 
 
 def 演示清台(c) -> dict:
     初始化(c)
-    for t in ("拆缆账", "通断试", "挂缆单", "桥盘台", "对端口", "网域袋"):
+    for t in ("代账", "见证册", "拆缆账", "通断试", "挂缆单", "桥盘台", "对端口", "网域袋"):
         c.execute(f"DELETE FROM {t}")
     ts = 现在()
     c.execute(
@@ -98,6 +127,8 @@ def 总览(c) -> dict:
         "桥数": c.execute("SELECT COUNT(*) FROM 桥盘台").fetchone()[0],
         "挂缆数": c.execute("SELECT COUNT(*) FROM 挂缆单 WHERE 态!='卸'").fetchone()[0],
         "忙缆": c.execute("SELECT COUNT(*) FROM 挂缆单 WHERE 态='忙'").fetchone()[0],
+        "飞行缆": c.execute("SELECT COUNT(*) FROM 挂缆单 WHERE 飞行=1").fetchone()[0],
+        "见证数": c.execute("SELECT COUNT(*) FROM 见证册").fetchone()[0],
         "试次": c.execute("SELECT COUNT(*) FROM 通断试").fetchone()[0],
         "拆账行": c.execute("SELECT COUNT(*) FROM 拆缆账").fetchone()[0],
     }
@@ -131,8 +162,8 @@ def 演示建桥(c, 域号: str = "域甲") -> dict:
     ts = 现在()
     桥号 = 新号("桥")
     c.execute(
-        "INSERT INTO 桥盘台(桥号,名,所属域,态,建时) VALUES(?,?,?,?,?)",
-        (桥号, f"桥-{域号}", 域号, "开", ts),
+        "INSERT INTO 桥盘台(桥号,名,所属域,态,建时,世代,世代串) VALUES(?,?,?,?,?,?,?)",
+        (桥号, f"桥-{域号}", 域号, "开", ts, 3, "代-3"),
     )
     c.commit()
     return {"桥号": 桥号, "总览": 总览(c)}
@@ -178,6 +209,13 @@ def 挂缆入桥(c, 桥号: str = "", 口名: str = "") -> dict:
         "INSERT INTO 挂缆单(缆号,口名,桥号,域号,态,挂时) VALUES(?,?,?,?,?,?)",
         (缆号, 口名, 桥["桥号"], 域号, "挂", ts),
     )
+    try:
+        from app.modules import 桥代见证钉
+
+        桥代见证钉.盖章(c, 桥["桥号"], 缆号)
+    except Exception:
+        c.rollback()
+        raise
     c.commit()
     return {"缆号": 缆号, "口名": 口名, "桥号": 桥["桥号"], "总览": 总览(c)}
 
@@ -256,8 +294,17 @@ def 桥纽核(c) -> dict:
         ).fetchone()
         if not 对:
             问题.append(f"缆{缆['缆号']}口不在活对")
+    try:
+        from app.modules import 桥代见证钉
+
+        代核, 代问, 停旧代 = 桥代见证钉.桥代核(c)
+        问题.extend(代问)
+    except Exception:
+        代核, 停旧代 = [], []
     return {
         "核对位": "通过" if not 问题 else "漂移",
         "问题": 问题,
+        "停旧代": 停旧代,
+        "桥代核": 代核,
         "总览": 总览(c),
     }
